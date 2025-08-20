@@ -1,44 +1,51 @@
-import { useState, useEffect, useContext } from 'react';
-import { AuthContext } from '../context/AuthContext';
-import api from '../services/api';
-import { io } from 'socket.io-client';
+import { useState, useEffect, useContext } from "react";
+import { AuthContext } from "../context/AuthContext";
+import api from "../services/api";
+import { io } from "socket.io-client";
+
+// Import tab components
+import CreateCheckPostTab from "../components/dashboard/CreateCheckPostTab";
+import ViewCheckPostsTab from "../components/dashboard/ViewCheckPostsTab";
+import MyRequestsTab from "../components/dashboard/MyRequestsTab";
 
 const ManagerDashboard = () => {
   const { user, token } = useContext(AuthContext);
-  const [activeTab, setActiveTab] = useState('create');
+  const [activeTab, setActiveTab] = useState("create");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  
-  // Form states
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [checkPostLocation, setCheckPostLocation] = useState('');
-  const [requestType, setRequestType] = useState('CHECKPOST_CREATE');
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   // Data states
   const [checkPostMen, setCheckPostMen] = useState([]);
-  const [myRequests, setMyRequests] = useState([]);
-  
-  // Pagination states
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalRequests, setTotalRequests] = useState(0);
-  const pageSize = 10;
+
+  // Updated state for paginated requests
+  const [requestsData, setRequestsData] = useState({
+    requests: [],
+    pagination: {
+      currentPage: 1,
+      totalPages: 1,
+      totalCount: 0,
+      hasNextPage: false,
+      hasPrevPage: false,
+      limit: 10,
+    },
+  });
 
   // Socket connection
   const [socket, setSocket] = useState(null);
 
   useEffect(() => {
-    if (user) {
+    if (user && token) {
       // Initialize socket connection
-      const newSocket = io('http://localhost:3000', {
-        auth: { token }
+      const newSocket = io("http://31.97.70.167:3000", {
+        auth: { token },
       });
       setSocket(newSocket);
 
       // Fetch initial data
       fetchCheckPostMen();
-      fetchMyRequests();
+      fetchMyRequests(1);
 
       // Clean up on unmount
       return () => newSocket.close();
@@ -50,30 +57,29 @@ const ManagerDashboard = () => {
       const handleSocketEvent = () => {
         // Refetch all relevant data when any update comes
         fetchCheckPostMen();
-        fetchMyRequests();
+        fetchMyRequests(requestsData.pagination.currentPage);
       };
-  
+
       // Listen to all relevant events
-      socket.on('request_update', handleSocketEvent);
-      socket.on('request_approved', handleSocketEvent);
-      socket.on('request_rejected', handleSocketEvent);
-  
+      socket.on("request_update", handleSocketEvent);
+      socket.on("request_approved", handleSocketEvent);
+      socket.on("request_rejected", handleSocketEvent);
+
       return () => {
-        socket.off('request_update', handleSocketEvent);
-        socket.off('request_approved', handleSocketEvent);
-        socket.off('request_rejected', handleSocketEvent);
+        socket.off("request_update", handleSocketEvent);
+        socket.off("request_approved", handleSocketEvent);
+        socket.off("request_rejected", handleSocketEvent);
       };
     }
-  }, [socket]); // Only depends on socket
-
+  }, [socket, requestsData.pagination.currentPage]);
 
   const fetchCheckPostMen = async () => {
     try {
       setLoading(true);
-      const response = await api.get('/checkpost');
+      const response = await api.get("/checkpost");
       setCheckPostMen(response.data);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to fetch checkpost men');
+      setError(err.response?.data?.message || "Failed to fetch checkpost men");
     } finally {
       setLoading(false);
     }
@@ -82,362 +88,439 @@ const ManagerDashboard = () => {
   const fetchMyRequests = async (page = 1) => {
     try {
       setLoading(true);
-      const response = await api.get(`/request/my-requests?page=${page}&limit=${pageSize}`);
-      setMyRequests(response.data.requests || response.data);
-      setTotalRequests(response.data.total || response.data.length);
-      setCurrentPage(page);
+      const response = await api.get(
+        `/request/my-requests?page=${page}&limit=${10}`
+      );
+
+      // Handle both response formats (with pagination object or just array)
+      if (response.data.pagination) {
+        // New format with pagination metadata
+        setRequestsData({
+          requests: response.data.requests,
+          pagination: response.data.pagination,
+        });
+      } else {
+        // Old format - just an array of requests
+        setRequestsData({
+          requests: response.data,
+          pagination: {
+            currentPage: 1,
+            totalPages: 1,
+            totalCount: response.data.length,
+            hasNextPage: false,
+            hasPrevPage: false,
+            limit: 10,
+          },
+        });
+      }
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to fetch your requests');
+      setError(err.response?.data?.message || "Failed to fetch your requests");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCreateRequest = async (e) => {
-    e.preventDefault();
+  const handleCreateRequest = async (requestData) => {
     try {
-      setError('');
-      const response = await api.post('/request', {
-        requestType,
-        payload: {
-          username,
-          password,
-          checkPostLocation,
-          role: `checkpost${checkPostMen.length + 1}`
-        }
-      });
-      
-      setSuccess('Request submitted successfully!');
-      setTimeout(() => setSuccess(''), 3000);
-      
-      // Reset form
-      setUsername('');
-      setPassword('');
-      setCheckPostLocation('');
-      
-      // Update requests list
-      setMyRequests(prev => [response.data, ...prev]);
+      setError("");
+      const response = await api.post("/request", requestData);
+
+      setSuccess("Request submitted successfully!");
+      setTimeout(() => setSuccess(""), 3000);
+
+      // Refresh the requests list to show the new request
+      fetchMyRequests(requestsData.pagination.currentPage);
+      return true;
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to submit request');
+      setError(err.response?.data?.message || "Failed to submit request");
+      return false;
     }
   };
 
   const handleDeleteRequest = async (checkPostId) => {
     try {
-      if (window.confirm('Are you sure you want to request deletion of this checkpost?')) {
-        const response = await api.post('/request', {
-          requestType: 'CHECKPOST_DELETE',
-          payload: { id: checkPostId }
-        });
-        
-        setSuccess('Deletion request submitted successfully!');
-        setTimeout(() => setSuccess(''), 3000);
-        
-        // Update requests list
-        setMyRequests(prev => [response.data, ...prev]);
-      }
+      const response = await api.post("/request", {
+        requestType: "CHECKPOST_DELETE",
+        payload: { id: checkPostId },
+      });
+
+      setSuccess("Deletion request submitted successfully!");
+      setTimeout(() => setSuccess(""), 3000);
+
+      // Refresh the requests list to show the new request
+      fetchMyRequests(requestsData.pagination.currentPage);
+      return true;
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to submit deletion request');
+      setError(
+        err.response?.data?.message || "Failed to submit deletion request"
+      );
+      return false;
     }
   };
 
-  const renderRequestStatus = (status) => {
-    switch (status) {
-      case 'PENDING':
-        return <span className="status-pending">Pending Approval</span>;
-      case 'APPROVED':
-        return <span className="status-approved">Approved</span>;
-      case 'REJECTED':
-        return <span className="status-rejected">Rejected</span>;
-      default:
-        return status;
-    }
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    setIsMobileSidebarOpen(false);
   };
+
+  // Mobile sidebar component
+  const MobileSidebar = () => (
+    <div className="lg:hidden">
+      {/* Mobile sidebar backdrop with fade animation */}
+      <div
+        className={`fixed inset-0 bg-black z-40 transition-opacity duration-300 ease-in-out ${
+          isMobileSidebarOpen
+            ? "opacity-50 pointer-events-auto"
+            : "opacity-0 pointer-events-none"
+        }`}
+        onClick={() => setIsMobileSidebarOpen(false)}
+      ></div>
+
+      {/* Mobile sidebar with smoother slide animation */}
+      <div
+        className={`fixed top-0 left-0 h-full w-72 bg-white shadow-xl z-50 transition-all duration-300 ease-out ${
+          isMobileSidebarOpen
+            ? "translate-x-0 opacity-100"
+            : "-translate-x-full opacity-0"
+        }`}
+      >
+        <div className="p-5 border-b border-gray-200 bg-indigo-50">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-semibold text-indigo-800">
+              Navigation
+            </h2>
+            <button
+              onClick={() => setIsMobileSidebarOpen(false)}
+              className="p-1 rounded-full text-indigo-600 hover:bg-indigo-100 transition-colors duration-200"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-6 w-6"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M6 18L18 6M6 6l12 12"
+                />
+              </svg>
+            </button>
+          </div>
+          <p className="text-sm text-indigo-500 mt-1">
+            Welcome, {user?.username}
+          </p>
+        </div>
+
+        <nav className="p-4 space-y-2">
+          <button
+            className={`w-full text-left py-4 px-4 rounded-xl transition-all duration-300 flex items-center group ${
+              activeTab === "create"
+                ? "bg-indigo-100 text-indigo-700 shadow-sm"
+                : "text-gray-600 hover:bg-indigo-50 hover:text-indigo-600"
+            }`}
+            onClick={() => handleTabChange("create")}
+          >
+            <div
+              className={`p-2 rounded-lg mr-3 transition-colors duration-300 ${
+                activeTab === "create"
+                  ? "bg-indigo-200 text-indigo-700"
+                  : "bg-gray-100 text-gray-500 group-hover:bg-indigo-100 group-hover:text-indigo-600"
+              }`}
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-5 w-5"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z"
+                  clipRule="evenodd"
+                />
+              </svg>
+            </div>
+            <span className="font-medium">Create CheckPost</span>
+          </button>
+
+          <button
+            className={`w-full text-left py-4 px-4 rounded-xl transition-all duration-300 flex items-center group ${
+              activeTab === "view"
+                ? "bg-indigo-100 text-indigo-700 shadow-sm"
+                : "text-gray-600 hover:bg-indigo-50 hover:text-indigo-600"
+            }`}
+            onClick={() => handleTabChange("view")}
+          >
+            <div
+              className={`p-2 rounded-lg mr-3 transition-colors duration-300 ${
+                activeTab === "view"
+                  ? "bg-indigo-200 text-indigo-700"
+                  : "bg-gray-100 text-gray-500 group-hover:bg-indigo-100 group-hover:text-indigo-600"
+              }`}
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-5 w-5"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+              >
+                <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
+                <path
+                  fillRule="evenodd"
+                  d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z"
+                  clipRule="evenodd"
+                />
+              </svg>
+            </div>
+            <span className="font-medium">View CheckPosts</span>
+          </button>
+
+          <button
+            className={`w-full text-left py-4 px-4 rounded-xl transition-all duration-300 flex items-center group ${
+              activeTab === "requests"
+                ? "bg-indigo-100 text-indigo-700 shadow-sm"
+                : "text-gray-600 hover:bg-indigo-50 hover:text-indigo-600"
+            }`}
+            onClick={() => handleTabChange("requests")}
+          >
+            <div
+              className={`p-2 rounded-lg mr-3 transition-colors duration-300 ${
+                activeTab === "requests"
+                  ? "bg-indigo-200 text-indigo-700"
+                  : "bg-gray-100 text-gray-500 group-hover:bg-indigo-100 group-hover:text-indigo-600"
+              }`}
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-5 w-5"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                  clipRule="evenodd"
+                />
+              </svg>
+            </div>
+            <span className="font-medium">My Requests</span>
+          </button>
+        </nav>
+
+        <div className="absolute bottom-0 w-full p-4 border-t border-gray-200">
+          <p className="text-xs text-center text-gray-500">
+            Manager Dashboard v1.0
+          </p>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="manager-dashboard">
-      <h2>Manager Dashboard</h2>
-      <p>Welcome, {user?.username}</p>
-      
-      {error && <div className="error-message">{error}</div>}
-      {success && <div className="success-message">{success}</div>}
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-8 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-6xl mx-auto">
+        {/* Mobile Sidebar */}
+        <MobileSidebar />
 
-      <div className="tabs">
-        <button 
-          className={activeTab === 'create' ? 'active' : ''}
-          onClick={() => setActiveTab('create')}
-        >
-          Create CheckPost
-        </button>
-        <button 
-          className={activeTab === 'view' ? 'active' : ''}
-          onClick={() => setActiveTab('view')}
-        >
-          View CheckPosts
-        </button>
-        <button 
-          className={activeTab === 'requests' ? 'active' : ''}
-          onClick={() => setActiveTab('requests')}
-        >
-          My Requests
-        </button>
-      </div>
+        {/* Header with mobile menu button */}
+        <div className="text-center mb-10 relative">
+          <button
+            className="lg:hidden absolute left-0 top-0 p-3 rounded-xl text-indigo-700 hover:bg-indigo-100 focus:outline-none transition-colors duration-300"
+            onClick={() => setIsMobileSidebarOpen(true)}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-6 w-6"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 6h16M4 12h16M4 18h16"
+              />
+            </svg>
+          </button>
 
-      {loading ? (
-        <div className="loading">Loading...</div>
-      ) : (
-        <div className="content-area">
-          {activeTab === 'create' && (
-            <div className="create-checkpost">
-              <h3>Request New CheckPost Account</h3>
-              <form onSubmit={handleCreateRequest}>
-                <div className="form-group">
-                  <label>Username:</label>
-                  <input
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Password:</label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label>CheckPost Location:</label>
-                  <input
-                    type="text"
-                    value={checkPostLocation}
-                    onChange={(e) => setCheckPostLocation(e.target.value)}
-                    required
-                  />
-                </div>
-                <button type="submit">Submit Request</button>
-              </form>
-            </div>
-          )}
-
-          {activeTab === 'view' && (
-            <div className="checkpost-list">
-              <h3>CheckPost Men</h3>
-              {checkPostMen.length === 0 ? (
-                <p>No checkpost men found</p>
-              ) : (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Username</th>
-                      <th>Location</th>
-                      <th>Role</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {checkPostMen.map(checkPost => (
-                      <tr key={checkPost._id}>
-                        <td>{checkPost.username}</td>
-                        <td>{checkPost.checkPostLocation}</td>
-                        <td>{checkPost.role}</td>
-                        <td>
-                          <button 
-                            onClick={() => handleDeleteRequest(checkPost._id)}
-                            className="delete-btn"
-                          >
-                            Request Deletion
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
-
-          {activeTab === 'requests' && (
-            <div className="my-requests">
-              <h3>My Requests</h3>
-              {myRequests.length === 0 ? (
-                <p>No requests found</p>
-              ) : (
-                <>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Type</th>
-                        <th>Details</th>
-                        <th>Status</th>
-                        <th>Date</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {myRequests.map(request => (
-                        <tr key={request._id} className={`status-${request.status.toLowerCase()}`}>
-                          <td>
-                            {request.requestType === 'CHECKPOST_CREATE' 
-                              ? 'Create CheckPost' 
-                              : 'Delete CheckPost'}
-                          </td>
-                          <td>
-                            {request.status === 'REJECTED' ? (
-                              'Request was rejected'
-                            ) : request.status === 'APPROVED' ? (
-                              'Request was approved'
-                            ) : (
-                              request.requestType === 'CHECKPOST_CREATE' ? (
-                                `Create ${request.payload.username} at ${request.payload.checkPostLocation}`
-                              ) : (
-                                `Delete checkpost with ID: ${request.payload.id}`
-                              )
-                            )}
-                          </td>
-                          <td>{renderRequestStatus(request.status)}</td>
-                          <td>{new Date(request.createdAt).toLocaleString()}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <div className="pagination">
-                    <button 
-                      onClick={() => fetchMyRequests(currentPage - 1)}
-                      disabled={currentPage === 1}
-                    >
-                      Previous
-                    </button>
-                    <span>Page {currentPage} of {Math.ceil(totalRequests / pageSize)}</span>
-                    <button 
-                      onClick={() => fetchMyRequests(currentPage + 1)}
-                      disabled={currentPage * pageSize >= totalRequests}
-                    >
-                      Next
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+          <h1 className="text-4xl font-bold text-indigo-900 mb-3 lg:pl-0 pl-12">
+            Manager Dashboard
+          </h1>
+          <p className="text-lg text-indigo-600">
+            Welcome back,{" "}
+            <span className="font-semibold">{user?.username}</span>
+          </p>
         </div>
-      )}
 
-      <style jsx>{`
-        .manager-dashboard {
-          padding: 20px;
-          max-width: 1200px;
-          margin: 0 auto;
-        }
-        .tabs {
-          display: flex;
-          margin-bottom: 20px;
-          border-bottom: 1px solid #ccc;
-        }
-        .tabs button {
-          padding: 10px 20px;
-          background: none;
-          border: none;
-          cursor: pointer;
-          font-size: 16px;
-          border-bottom: 3px solid transparent;
-        }
-        .tabs button.active {
-          border-bottom: 3px solid #1890ff;
-          font-weight: bold;
-        }
-        .error-message {
-          color: #f5222d;
-          margin: 10px 0;
-          padding: 10px;
-          background: #fff1f0;
-          border: 1px solid #ffa39e;
-          border-radius: 4px;
-        }
-        .success-message {
-          color: #52c41a;
-          margin: 10px 0;
-          padding: 10px;
-          background: #f6ffed;
-          border: 1px solid #b7eb8f;
-          border-radius: 4px;
-        }
-        table {
-          width: 100%;
-          border-collapse: collapse;
-          margin-top: 20px;
-        }
-        th, td {
-          padding: 12px;
-          text-align: left;
-          border-bottom: 1px solid #ddd;
-        }
-        th {
-          background-color: #f5f5f5;
-          font-weight: bold;
-        }
-        tr:hover {
-          background-color: #f9f9f9;
-        }
-        .status-pending {
-          color: #faad14;
-          font-weight: bold;
-        }
-        .status-approved {
-          color: #52c41a;
-          font-weight: bold;
-        }
-        .status-rejected {
-          color: #f5222d;
-          font-weight: bold;
-        }
-        .status-pending {
-          background-color: #fffbe6;
-        }
-        .status-approved {
-          background-color: #f6ffed;
-        }
-        .status-rejected {
-          background-color: #fff1f0;
-        }
-        .form-group {
-          margin-bottom: 15px;
-        }
-        .form-group label {
-          display: block;
-          margin-bottom: 5px;
-          font-weight: bold;
-        }
-        .form-group input {
-          width: 100%;
-          padding: 8px;
-          border: 1px solid #d9d9d9;
-          border-radius: 4px;
-        }
-        button {
-          padding: 6px 12px;
-          border: none;
-          border-radius: 4px;
-          cursor: pointer;
-        }
-        .delete-btn {
-          background-color: #f5222d;
-          color: white;
-        }
-        .pagination {
-          display: flex;
-          justify-content: center;
-          align-items: center;
-          gap: 20px;
-          margin-top: 20px;
-        }
-        .pagination button:disabled {
-          opacity: 0.5;
-          cursor: not-allowed;
-        }
-      `}</style>
+        {/* Alert Messages */}
+        {error && (
+          <div className="mb-6 bg-red-50 border-l-4 border-red-500 p-4 rounded-r-lg animate-fade-in">
+            <div className="flex items-center">
+              <div className="flex-shrink-0">
+                <svg
+                  className="h-5 w-5 text-red-500"
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </div>
+              <div className="ml-3">
+                <p className="text-sm text-red-700">{error}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {success && (
+          <div className="mb-6 bg-green-50 border-l-4 border-green-500 p-4 rounded-r-lg animate-fade-in">
+            <div className="flex items-center">
+              <div className="flex-shrink-0">
+                <svg
+                  className="h-5 w-5 text-green-500"
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </div>
+              <div className="ml-3">
+                <p className="text-sm text-green-700">{success}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tabs Navigation - Hidden on mobile, shown on desktop */}
+        <div className="hidden lg:block bg-white rounded-xl shadow-md mb-8 overflow-hidden">
+          <div className="flex border-b border-gray-200">
+            <button
+              className={`flex-1 py-4 px-6 text-center font-medium transition-all duration-300 ${
+                activeTab === "create"
+                  ? "text-indigo-600 border-b-2 border-indigo-600 bg-indigo-50"
+                  : "text-gray-500 hover:text-indigo-500 hover:bg-gray-50"
+              }`}
+              onClick={() => setActiveTab("create")}
+            >
+              <div className="flex items-center justify-center">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5 mr-2"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                Create CheckPost
+              </div>
+            </button>
+
+            <button
+              className={`flex-1 py-4 px-6 text-center font-medium transition-all duration-300 ${
+                activeTab === "view"
+                  ? "text-indigo-600 border-b-2 border-indigo-600 bg-indigo-50"
+                  : "text-gray-500 hover:text-indigo-500 hover:bg-gray-50"
+              }`}
+              onClick={() => setActiveTab("view")}
+            >
+              <div className="flex items-center justify-center">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5 mr-2"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
+                  <path
+                    fillRule="evenodd"
+                    d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                View CheckPosts
+              </div>
+            </button>
+
+            <button
+              className={`flex-1 py-4 px-6 text-center font-medium transition-all duration-300 ${
+                activeTab === "requests"
+                  ? "text-indigo-600 border-b-2 border-indigo-600 bg-indigo-50"
+                  : "text-gray-500 hover:text-indigo-500 hover:bg-gray-50"
+              }`}
+              onClick={() => setActiveTab("requests")}
+            >
+              <div className="flex items-center justify-center">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5 mr-2"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                My Requests
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* Loading State */}
+        {loading && (
+          <div className="flex justify-center items-center py-12">
+            <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-indigo-600"></div>
+          </div>
+        )}
+
+        {/* Tab Content */}
+        {!loading && (
+          <div className="bg-white rounded-xl shadow-md p-6 transition-all duration-300">
+            {activeTab === "create" && (
+              <CreateCheckPostTab
+                onSubmit={handleCreateRequest}
+                checkPostMenCount={checkPostMen.length}
+              />
+            )}
+
+            {activeTab === "view" && (
+              <ViewCheckPostsTab
+                checkPostMen={checkPostMen}
+                onDeleteRequest={handleDeleteRequest}
+                loading={loading}
+              />
+            )}
+
+            {activeTab === "requests" && (
+              <MyRequestsTab
+                requestsData={requestsData}
+                fetchMyRequests={fetchMyRequests}
+                loading={loading}
+              />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
